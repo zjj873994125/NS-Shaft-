@@ -15,6 +15,11 @@
         <el-button type="danger" size="small" @click="resetGame">
           重置
         </el-button>
+
+        <!-- 齿轮设置按钮 -->
+        <el-icon class="game-header-icon" size="small" @click="settingsDialogVisible = true">
+          <Setting />
+        </el-icon>
       </div>
     </div>
 
@@ -25,16 +30,13 @@
     <div class="game-footer">
       <el-alert
         v-if="!hasStarted"
-        title="按 回车 开始游戏，按 空格 暂停 / 继续"
-        description="按 ← → 或 A / D 左右移动，踩在平台上往下掉 100 层！"
+        title="按 Enter 开始，空格暂停/继续；← → 或 A / D 左右移动，踩在平台上往下掉 100 层！"
         type="info"
-        :closable="false"
         show-icon
-      >
-      </el-alert>
+      />
     </div>
 
-    <!-- 结算弹窗 -->
+    <!-- 游戏结束弹窗 -->
     <el-dialog v-model="showResultDialog" title="游戏结束" width="30%">
       <p v-if="isWin">恭喜真男人，下完 100 层！🎉</p>
       <p v-else>你掉到了第 {{ floor }} 层，被游戏支配了…</p>
@@ -45,11 +47,68 @@
         </span>
       </template>
     </el-dialog>
+
+    <!-- 设置弹窗：选择难度 -->
+    <el-dialog v-model="settingsDialogVisible" title="游戏设置" width="30%">
+      <div>
+        <div style="margin-bottom: 12px; font-weight: 500">难度</div>
+        <el-radio-group v-model="difficulty" size="small">
+          <el-radio-button label="easy">简单</el-radio-button>
+          <el-radio-button label="normal">普通</el-radio-button>
+          <el-radio-button label="hard">困难</el-radio-button>
+          <el-radio-button label="custom">自定义</el-radio-button>
+        </el-radio-group>
+
+        <div style="margin-top: 16px; font-size: 12px; color: #888;">
+          当前难度：{{ difficultyLabel }}
+          <br />
+          - 简单：移动稍慢，卷轴更慢，适合熟悉操作<br />
+          - 普通：默认速度，平衡体验<br />
+          - 困难：移动更快，卷轴更快，反应要快一点<br />
+          - 自定义：自定义移动速度和卷轴速度
+        </div>
+
+        <!-- 自定义难度设置 -->
+        <div v-if="difficulty === 'custom'" class="custom-settings">
+          <el-form label-width="80px" size="small">
+            <el-form-item label="移动速度">
+              <el-input-number
+                v-model="customMoveSpeed"
+                :min="0.5"
+                :max="999"
+                :step="0.2"
+                controls-position="right"
+              />
+            </el-form-item>
+            <el-form-item label="卷轴速度">
+              <el-input-number
+                v-model="customScrollSpeed"
+                :min="0.5"
+                :max="999"
+                :step="0.1"
+                controls-position="right"
+              />
+            </el-form-item>
+          </el-form>
+          <div class="custom-hint">
+            数值越大游戏越难。可以先参考「普通」难度：
+            移动≈{{ speedConfig.normal.move }}，卷轴≈{{ speedConfig.normal.scroll }}。
+          </div>
+        </div>
+      </div>
+      <template #footer>
+        <span class="dialog-footer">
+          <el-button @click="settingsDialogVisible = false">取消</el-button>
+          <el-button type="primary" @click="confirmSettings">确认</el-button>
+        </span>
+      </template>
+    </el-dialog>
   </el-card>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { Setting } from '@element-plus/icons-vue'
 
 // 画布尺寸
 const canvasWidth = 400
@@ -67,6 +126,36 @@ const hasStarted = ref(false)
 const showResultDialog = ref(false)
 const isWin = ref(false)
 const isGameOver = ref(false)
+
+// 设置弹窗
+const settingsDialogVisible = ref(false)
+
+// 难度设置
+type Difficulty = 'easy' | 'normal' | 'hard' | 'custom'
+const difficulty = ref<Difficulty>('normal')
+
+// 不同难度对应的移动速度 & 卷轴速度（预设）
+const speedConfig: Record<Exclude<Difficulty, 'custom'>, { move: number; scroll: number }> = {
+  easy:   { move: 2.4, scroll: 1.1 },
+  normal: { move: 3.0, scroll: 1.5 },
+  hard:   { move: 3.6, scroll: 1.9 },
+}
+
+// 自定义速度（真正生效的是这两个）
+const customMoveSpeed = ref<number>(3.0)
+const customScrollSpeed = ref<number>(1.5)
+
+const difficultyLabel = computed(() => {
+  switch (difficulty.value) {
+    case 'easy': return '简单'
+    case 'normal': return '普通'
+    case 'hard': return '困难'
+    case 'custom': return '自定义'
+  }
+})
+
+// 常量
+const GRAVITY = 0.4
 
 interface Player {
   x: number
@@ -86,10 +175,6 @@ interface Platform {
 
 let ctx: CanvasRenderingContext2D | null = null
 let animationId = 0
-
-const GRAVITY = 0.4
-const MOVE_SPEED = 3
-const SCROLL_SPEED = 1.5   // 新增：画面往上移动的速度（可以自己调）
 
 // “镜头”在世界坐标中的 y（视口上边缘位置）
 let cameraY = 0
@@ -176,6 +261,7 @@ function startGame() {
   if (!ctx || isRunning.value) return
   hasStarted.value = true
   isPaused.value = false
+  isGameOver.value = false
   resetState()
   isRunning.value = true
   loop()
@@ -205,6 +291,20 @@ function resetGame() {
   hasStarted.value = false
   resetState()
   render()
+}
+
+// 确认设置（包括自定义速度的“续写”逻辑）
+function confirmSettings() {
+  // 简单兜底校验自定义值
+  if (difficulty.value === 'custom') {
+    if (!customMoveSpeed.value || customMoveSpeed.value <= 0) {
+      customMoveSpeed.value = speedConfig.normal.move
+    }
+    if (!customScrollSpeed.value || customScrollSpeed.value <= 0) {
+      customScrollSpeed.value = speedConfig.normal.scroll
+    }
+  }
+  settingsDialogVisible.value = false
 }
 
 // 判断是否从上面踩到某个平台
@@ -241,6 +341,20 @@ function loop() {
 
 // 更新逻辑（世界坐标）
 function update() {
+  // 根据难度获取移动速度和卷轴速度
+  let MOVE_SPEED: number
+  let SCROLL_SPEED: number
+
+  if (difficulty.value === 'custom') {
+    // 使用自定义速度（如果用户设置得很极端，已经在 confirmSettings 里做了兜底）
+    MOVE_SPEED = customMoveSpeed.value
+    SCROLL_SPEED = customScrollSpeed.value
+  } else {
+    const cfg = speedConfig[difficulty.value]
+    MOVE_SPEED = cfg.move
+    SCROLL_SPEED = cfg.scroll
+  }
+
   // 左右移动
   if (keys.left) {
     player.vx = -MOVE_SPEED
@@ -276,11 +390,7 @@ function update() {
 
   player.y = nextY
 
-  // 镜头跟随：让玩家大致保持在屏幕 1/3 处
-  // const targetCameraY = player.y - canvasHeight / 3
-  // if (targetCameraY > cameraY) {
-  //   cameraY = targetCameraY
-  // }
+  // 镜头持续向下移动，等价于平台画面往上移动
   cameraY += SCROLL_SPEED
 
   // 根据镜头位置估算当前层数（每 60 像素算一层）
@@ -295,13 +405,14 @@ function update() {
   // 根据镜头位置往下生成更多平台
   ensureMorePlatforms()
 
-  // 掉出屏幕底部 → 失败
   // 当方块“底部”碰到或超过游戏框最上方 → 失败
   const screenPlayerBottom = player.y + player.height - cameraY
   if (screenPlayerBottom <= 0 && !isGameOver.value) {
     endGame(false)
     return
   }
+
+  // 掉出底部也算失败（可选）
   if (screenPlayerBottom > canvasHeight && !isGameOver.value) {
     endGame(false)
     return
@@ -362,20 +473,23 @@ function endGame(win: boolean) {
   showResultDialog.value = true
 }
 
-// 键盘事件
+// 键盘事件：左右 + Enter 开始 + 空格暂停/继续
 function handleKeyDown(e: KeyboardEvent) {
-  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+  // 左右移动
+  if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'a') {
     keys.left = true
-  } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+    e.preventDefault()
+  } else if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'd') {
     keys.right = true
-  }   // 回车 = 开始游戏
+    e.preventDefault()
+  }
+  // 回车 = 开始游戏
   else if (e.key === 'Enter') {
     if (!isRunning.value) {
       startGame()
     }
     e.preventDefault()
   }
-
   // 空格 = 暂停 / 继续
   else if (e.key === ' ') {
     if (hasStarted.value && !isGameOver.value) {
@@ -386,9 +500,9 @@ function handleKeyDown(e: KeyboardEvent) {
 }
 
 function handleKeyUp(e: KeyboardEvent) {
-  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+  if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'a') {
     keys.left = false
-  } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+  } else if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'd') {
     keys.right = false
   }
 }
@@ -411,7 +525,7 @@ onUnmounted(() => {
 })
 </script>
 
-<style scoped>
+<style scoped lang="less">
 .game-card {
   max-width: 480px;
   margin: 16px auto;
@@ -427,6 +541,7 @@ onUnmounted(() => {
 .game-header-buttons {
   display: flex;
   gap: 8px;
+  align-items: center;
 }
 
 .game-canvas-wrapper {
@@ -440,5 +555,28 @@ onUnmounted(() => {
 
 .game-footer {
   margin-top: 12px;
+}
+
+.game-header-icon {
+  cursor: pointer;
+  transition: transform 0.3s ease-in-out;
+  &:hover {
+    transform: scale(1.5);
+    color: #22c55e;
+  }
+}
+
+.custom-settings {
+  margin-top: 16px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #e9e9e9;
+  border: 1px solid #e9e9e9;
+}
+
+.custom-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #545454;
 }
 </style>
