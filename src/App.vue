@@ -1,7 +1,7 @@
 <template>
   <el-config-provider>
     <div class="app-root">
-      <h2>真男人就下100层 - H5 Demo</h2>
+      <h2>真男人就下100层 - 无敌的杰少</h2>
       <Game />
     </div>
   </el-config-provider>

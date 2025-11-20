@@ -30,16 +30,18 @@
     <div class="game-footer">
       <el-alert
         v-if="!hasStarted"
-        title="按 Enter 开始，空格暂停/继续；← → 或 A / D 左右移动，踩在平台上往下掉 100 层！"
+        title="想成为和杰少一样无敌的男人吗？"
+        description="按 Enter 开始，空格暂停/继续；← → 或 A / D 左右移动，踩在平台上往下掉 100 层！"
         type="info"
         show-icon
+        :closable="false"
       />
     </div>
 
     <!-- 游戏结束弹窗 -->
     <el-dialog v-model="showResultDialog" title="游戏结束" width="30%">
-      <p v-if="isWin">恭喜真男人，下完 100 层！🎉</p>
-      <p v-else>你掉到了第 {{ floor }} 层，被游戏支配了…</p>
+      <p v-if="isWin">恭喜你下完 100 层！成为了和杰少一样无敌的男人🎉</p>
+      <p v-else>你掉到了第 {{ floor }} 层，你个娘炮…</p>
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="showResultDialog = false">关闭</el-button>
@@ -48,7 +50,7 @@
       </template>
     </el-dialog>
 
-    <!-- 设置弹窗：选择难度 -->
+    <!-- 设置弹窗：选择难度 + 自定义画面 -->
     <el-dialog v-model="settingsDialogVisible" title="游戏设置" width="30%">
       <div>
         <div style="margin-bottom: 12px; font-weight: 500">难度</div>
@@ -95,10 +97,33 @@
             移动≈{{ speedConfig.normal.move }}，卷轴≈{{ speedConfig.normal.scroll }}。
           </div>
         </div>
+
+        <!-- 画面配色设置（始终可见） -->
+        <div class="appearance-settings">
+          <div class="appearance-title">画面配色</div>
+          <el-form label-width="80px" size="small">
+            <el-form-item label="方块颜色">
+              <el-color-picker v-model="playerColor" show-alpha />
+            </el-form-item>
+            <el-form-item label="平台颜色">
+              <el-color-picker v-model="platformColor" show-alpha />
+            </el-form-item>
+            <el-form-item label="画布背景">
+              <el-color-picker v-model="bgColor" show-alpha />
+            </el-form-item>
+          </el-form>
+          <div class="custom-hint">
+            配色会实时影响游戏画面，并自动保存到浏览器，下次打开会保持你的风格。
+          </div>
+        </div>
       </div>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="settingsDialogVisible = false">取消</el-button>
+          <!-- 返回：应用当前设置并立即重置游戏 -->
+          <el-button @click="applySettingsAndReturn">返回游戏</el-button>
+          <!-- 重置为默认：清除设置，恢复默认并立即重置游戏 -->
+          <el-button type="warning" @click="resetToDefaultSettings">重置为默认</el-button>
+          <!-- 确认：校验自定义 + 应用设置 + 重置游戏 -->
           <el-button type="primary" @click="confirmSettings">确认</el-button>
         </span>
       </template>
@@ -109,6 +134,8 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { Setting } from '@element-plus/icons-vue'
+
+const SETTINGS_KEY = 'down100_settings_v1'
 
 // 画布尺寸
 const canvasWidth = 400
@@ -144,6 +171,16 @@ const speedConfig: Record<Exclude<Difficulty, 'custom'>, { move: number; scroll:
 // 自定义速度（真正生效的是这两个）
 const customMoveSpeed = ref<number>(3.0)
 const customScrollSpeed = ref<number>(1.5)
+
+// 默认配色
+const DEFAULT_PLAYER_COLOR = '#3b82f6'
+const DEFAULT_PLATFORM_COLOR = '#22c55e'
+const DEFAULT_BG_COLOR = '#020617'
+
+// 画面配色（方块、平台、背景）
+const playerColor = ref<string>(DEFAULT_PLAYER_COLOR)
+const platformColor = ref<string>(DEFAULT_PLATFORM_COLOR)
+const bgColor = ref<string>(DEFAULT_BG_COLOR)
 
 const difficultyLabel = computed(() => {
   switch (difficulty.value) {
@@ -199,6 +236,59 @@ const keys = {
   right: false,
 }
 
+// 从 localStorage 加载设置
+function loadSettings() {
+  if (typeof window === 'undefined') return
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_KEY)
+    if (!raw) return
+    const data = JSON.parse(raw) as any
+
+    if (data.difficulty && ['easy', 'normal', 'hard', 'custom'].includes(data.difficulty)) {
+      difficulty.value = data.difficulty as Difficulty
+    }
+    if (typeof data.customMoveSpeed === 'number') {
+      customMoveSpeed.value = data.customMoveSpeed
+    }
+    if (typeof data.customScrollSpeed === 'number') {
+      customScrollSpeed.value = data.customScrollSpeed
+    }
+    if (data.colors) {
+      if (typeof data.colors.player === 'string') {
+        playerColor.value = data.colors.player
+      }
+      if (typeof data.colors.platform === 'string') {
+        platformColor.value = data.colors.platform
+      }
+      if (typeof data.colors.background === 'string') {
+        bgColor.value = data.colors.background
+      }
+    }
+  } catch (e) {
+    console.warn('加载本地设置失败：', e)
+  }
+}
+
+// 保存设置到 localStorage
+function saveSettings() {
+  if (typeof window === 'undefined') return
+  const payload = {
+    difficulty: difficulty.value,
+    customMoveSpeed: customMoveSpeed.value,
+    customScrollSpeed: customScrollSpeed.value,
+    colors: {
+      player: playerColor.value,
+      platform: platformColor.value,
+      background: bgColor.value,
+    },
+  }
+  try {
+    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload))
+  } catch (e) {
+    console.warn('保存本地设置失败：', e)
+  }
+}
+
 // 初始化平台：在 y=200~1400 之间生成一批
 function initPlatforms() {
   platforms.length = 0
@@ -240,7 +330,7 @@ function ensureMorePlatforms() {
   }
 }
 
-// 重置玩家和状态
+// 重置玩家和状态（相当于刷新游戏，但不自动开始）
 function resetState() {
   floor.value = 0
   isWin.value = false
@@ -293,7 +383,13 @@ function resetGame() {
   render()
 }
 
-// 确认设置（包括自定义速度的“续写”逻辑）
+// 公共：保存设置并“刷新”游戏（不自动开始）
+function applySettingsAndRefreshGame() {
+  saveSettings()
+  resetGame()
+}
+
+// 设置弹窗：点击“确认”
 function confirmSettings() {
   // 简单兜底校验自定义值
   if (difficulty.value === 'custom') {
@@ -304,6 +400,26 @@ function confirmSettings() {
       customScrollSpeed.value = speedConfig.normal.scroll
     }
   }
+  applySettingsAndRefreshGame()
+  settingsDialogVisible.value = false
+}
+
+// 设置弹窗：点击“返回游戏”（不改动数值，只应用当前设置）
+function applySettingsAndReturn() {
+  applySettingsAndRefreshGame()
+  settingsDialogVisible.value = false
+}
+
+// 设置弹窗：点击“重置为默认”
+function resetToDefaultSettings() {
+  difficulty.value = 'normal'
+  customMoveSpeed.value = speedConfig.normal.move
+  customScrollSpeed.value = speedConfig.normal.scroll
+  playerColor.value = DEFAULT_PLAYER_COLOR
+  platformColor.value = DEFAULT_PLATFORM_COLOR
+  bgColor.value = DEFAULT_BG_COLOR
+
+  applySettingsAndRefreshGame()
   settingsDialogVisible.value = false
 }
 
@@ -346,7 +462,6 @@ function update() {
   let SCROLL_SPEED: number
 
   if (difficulty.value === 'custom') {
-    // 使用自定义速度（如果用户设置得很极端，已经在 confirmSettings 里做了兜底）
     MOVE_SPEED = customMoveSpeed.value
     SCROLL_SPEED = customScrollSpeed.value
   } else {
@@ -412,7 +527,7 @@ function update() {
     return
   }
 
-  // 掉出底部也算失败（可选）
+  // 掉出底部也算失败
   if (screenPlayerBottom > canvasHeight && !isGameOver.value) {
     endGame(false)
     return
@@ -437,7 +552,7 @@ function render() {
   ctx.clearRect(0, 0, canvasWidth, canvasHeight)
 
   // 背景
-  ctx.fillStyle = '#020617'
+  ctx.fillStyle = bgColor.value
   ctx.fillRect(0, 0, canvasWidth, canvasHeight)
 
   // 平台
@@ -446,13 +561,13 @@ function render() {
     // 不在屏幕附近就不画
     if (screenY > canvasHeight + 20 || screenY < -20) continue
 
-    ctx.fillStyle = '#22c55e'
+    ctx.fillStyle = platformColor.value
     ctx.fillRect(p.x, screenY, p.width, p.height)
   }
 
   // 玩家
   const playerScreenY = player.y - cameraY
-  ctx.fillStyle = '#3b82f6'
+  ctx.fillStyle = playerColor.value
   ctx.fillRect(player.x, playerScreenY, player.width, player.height)
 
   // HUD
@@ -508,6 +623,7 @@ function handleKeyUp(e: KeyboardEvent) {
 }
 
 onMounted(() => {
+  loadSettings()
   if (canvasRef.value) {
     ctx = canvasRef.value.getContext('2d')
   }
@@ -548,8 +664,8 @@ onUnmounted(() => {
   display: flex;
   justify-content: center;
   align-items: center;
-  background: #0f172a;
   border-radius: 8px;
+  border: 1px solid #e9e9e9;
   padding: 8px;
 }
 
@@ -572,6 +688,19 @@ onUnmounted(() => {
   border-radius: 8px;
   background: #e9e9e9;
   border: 1px solid #e9e9e9;
+}
+
+.appearance-settings {
+  margin-top: 16px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #f4f4f5;
+  border: 1px solid #e5e7eb;
+}
+
+.appearance-title {
+  font-weight: 500;
+  margin-bottom: 8px;
 }
 
 .custom-hint {
