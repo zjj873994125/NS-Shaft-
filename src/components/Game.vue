@@ -25,10 +25,13 @@
     <div class="game-footer">
       <el-alert
         v-if="!hasStarted"
-        title="按 ← → 或 A / D 进行左右移动，踩在平台上往下掉 100 层！"
+        title="按 回车 开始游戏，按 空格 暂停 / 继续"
+        description="按 ← → 或 A / D 左右移动，踩在平台上往下掉 100 层！"
         type="info"
+        :closable="false"
         show-icon
-      />
+      >
+      </el-alert>
     </div>
 
     <!-- 结算弹窗 -->
@@ -86,6 +89,7 @@ let animationId = 0
 
 const GRAVITY = 0.4
 const MOVE_SPEED = 3
+const SCROLL_SPEED = 1.5   // 新增：画面往上移动的速度（可以自己调）
 
 // “镜头”在世界坐标中的 y（视口上边缘位置）
 let cameraY = 0
@@ -273,10 +277,11 @@ function update() {
   player.y = nextY
 
   // 镜头跟随：让玩家大致保持在屏幕 1/3 处
-  const targetCameraY = player.y - canvasHeight / 3
-  if (targetCameraY > cameraY) {
-    cameraY = targetCameraY
-  }
+  // const targetCameraY = player.y - canvasHeight / 3
+  // if (targetCameraY > cameraY) {
+  //   cameraY = targetCameraY
+  // }
+  cameraY += SCROLL_SPEED
 
   // 根据镜头位置估算当前层数（每 60 像素算一层）
   const newFloor = Math.max(0, Math.floor(cameraY / 60))
@@ -291,7 +296,12 @@ function update() {
   ensureMorePlatforms()
 
   // 掉出屏幕底部 → 失败
+  // 当方块“底部”碰到或超过游戏框最上方 → 失败
   const screenPlayerBottom = player.y + player.height - cameraY
+  if (screenPlayerBottom <= 0 && !isGameOver.value) {
+    endGame(false)
+    return
+  }
   if (screenPlayerBottom > canvasHeight && !isGameOver.value) {
     endGame(false)
     return
@@ -358,6 +368,20 @@ function handleKeyDown(e: KeyboardEvent) {
     keys.left = true
   } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
     keys.right = true
+  }   // 回车 = 开始游戏
+  else if (e.key === 'Enter') {
+    if (!isRunning.value) {
+      startGame()
+    }
+    e.preventDefault()
+  }
+
+  // 空格 = 暂停 / 继续
+  else if (e.key === ' ') {
+    if (hasStarted.value && !isGameOver.value) {
+      togglePause()
+    }
+    e.preventDefault()
   }
 }
 
