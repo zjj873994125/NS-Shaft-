@@ -1,4 +1,3 @@
-<!-- src/components/Game.vue -->
 <template>
   <el-card class="game-card">
     <div class="game-header">
@@ -26,7 +25,7 @@
     <div class="game-footer">
       <el-alert
         v-if="!hasStarted"
-        title="按 ← → 或 A / D 进行左右移动，尽量站在平台上往下掉 100 层！"
+        title="按 ← → 或 A / D 进行左右移动，踩在平台上往下掉 100 层！"
         type="info"
         show-icon
       />
@@ -59,13 +58,13 @@ const canvasRef = ref<HTMLCanvasElement | null>(null)
 // 游戏状态
 const floor = ref(0)           // 当前层数
 const bestFloor = ref(0)       // 最高纪录
-const isRunning = ref(false)   // 是否在运行（requestAnimationFrame 中）
+const isRunning = ref(false)   // 是否在运行（有 requestAnimationFrame）
 const isPaused = ref(false)
-const hasStarted = ref(false)  // 是否按过开始
+const hasStarted = ref(false)
 const showResultDialog = ref(false)
 const isWin = ref(false)
+const isGameOver = ref(false)
 
-// 游戏内部对象
 interface Player {
   x: number
   y: number
@@ -85,20 +84,25 @@ interface Platform {
 let ctx: CanvasRenderingContext2D | null = null
 let animationId = 0
 
-// 玩家 & 平台数据
+const GRAVITY = 0.4
+const MOVE_SPEED = 3
+
+// “镜头”在世界坐标中的 y（视口上边缘位置）
+let cameraY = 0
+
+// 玩家（世界坐标）
 const player: Player = {
   x: canvasWidth / 2 - 15,
   y: 100,
   width: 30,
   height: 30,
   vx: 0,
-  vy: 2, // 下落速度（相对于平台）
+  vy: 0,
 }
 
+// 平台（世界坐标）
 const platforms: Platform[] = []
-const gravity = 0.15          // 模拟重力（可以调小大）
-const moveSpeed = 3           // 左右移动速度
-const scrollSpeedBase = 1.5   // 基础“下楼”速度
+let maxPlatformY = 0 // 当前平台最下面的 y，用来往下生成新平台
 
 // 按键状态
 const keys = {
@@ -106,20 +110,41 @@ const keys = {
   right: false,
 }
 
-// 初始化平台
+// 初始化平台：在 y=200~1400 之间生成一批
 function initPlatforms() {
   platforms.length = 0
-  const gap = 60
+  const startY = 200
+  const endY = 1400
+  const gap = 80
   const platformHeight = 12
 
-  // 纵向生成多层平台
-  for (let i = 0; i < 15; i++) {
-    const y = canvasHeight - i * gap
+  for (let y = startY; y <= endY; y += gap) {
     const width = 80 + Math.random() * 80
     const x = Math.random() * (canvasWidth - width)
     platforms.push({
       x,
       y,
+      width,
+      height: platformHeight,
+    })
+  }
+
+  maxPlatformY = endY
+}
+
+// 根据需要往下生成更多平台
+function ensureMorePlatforms() {
+  const gap = 80
+  const platformHeight = 12
+  const needUntil = cameraY + canvasHeight + 400 // 多生成一点缓冲
+
+  while (maxPlatformY < needUntil) {
+    const width = 80 + Math.random() * 80
+    const x = Math.random() * (canvasWidth - width)
+    maxPlatformY += gap
+    platforms.push({
+      x,
+      y: maxPlatformY,
       width,
       height: platformHeight,
     })
@@ -130,11 +155,16 @@ function initPlatforms() {
 function resetState() {
   floor.value = 0
   isWin.value = false
+  isGameOver.value = false
+  cameraY = 0
+
   player.x = canvasWidth / 2 - player.width / 2
   player.y = 100
   player.vx = 0
-  player.vy = 2
+  player.vy = 0
+
   initPlatforms()
+  ensureMorePlatforms()
 }
 
 // 开始游戏
@@ -142,12 +172,12 @@ function startGame() {
   if (!ctx || isRunning.value) return
   hasStarted.value = true
   isPaused.value = false
-  isRunning.value = true
   resetState()
+  isRunning.value = true
   loop()
 }
 
-// 从结算弹窗再来
+// 从弹窗再来
 function restartFromDialog() {
   showResultDialog.value = false
   startGame()
@@ -157,14 +187,13 @@ function restartFromDialog() {
 function togglePause() {
   if (!hasStarted.value) return
   isPaused.value = !isPaused.value
-  if (!isPaused.value && !isRunning.value) {
-    // 继续时重新启动循环
+  if (!isPaused.value && !isRunning.value && !isGameOver.value) {
     isRunning.value = true
     loop()
   }
 }
 
-// 完全重置，不一定立刻开始
+// 完全重置，不立刻开始
 function resetGame() {
   cancelAnimationFrame(animationId)
   isRunning.value = false
@@ -174,23 +203,28 @@ function resetGame() {
   render()
 }
 
-// 碰撞检测：玩家是否站在某个平台上
-function isPlayerOnPlatform(p: Platform) {
-  const nextY = player.y + player.vy
-  const onTop =
-    player.y + player.height <= p.y && // 玩家当前在平台上方
-    nextY + player.height >= p.y       // 下一个位置碰到平台上表面
+// 判断是否从上面踩到某个平台
+function willLandOnPlatform(p: Platform, currentY: number, nextY: number) {
+  // 只考虑向下运动
+  if (player.vy <= 0) return false
+
+  const fromBottom = currentY + player.height
+  const toBottom = nextY + player.height
+
+  // 玩家底边从平台上边之上 -> 之下，说明跨过了平台上边
+  const crossTop = fromBottom <= p.y && toBottom >= p.y
 
   const overlapX =
     player.x + player.width > p.x && player.x < p.x + p.width
 
-  return onTop && overlapX
+  return crossTop && overlapX
 }
 
-// 游戏主循环
+// 主循环
 function loop() {
   if (!ctx) return
-  if (isPaused.value) {
+
+  if (isPaused.value || isGameOver.value) {
     isRunning.value = false
     return
   }
@@ -201,121 +235,116 @@ function loop() {
   animationId = requestAnimationFrame(loop)
 }
 
-// 更新逻辑
+// 更新逻辑（世界坐标）
 function update() {
-  // 键盘控制左右
+  // 左右移动
   if (keys.left) {
-    player.vx = -moveSpeed
+    player.vx = -MOVE_SPEED
   } else if (keys.right) {
-    player.vx = moveSpeed
+    player.vx = MOVE_SPEED
   } else {
     player.vx = 0
   }
 
-  // 更新水平位置
-  player.x += player.vx
-
-  // 不允许出界
-  if (player.x < 0) player.x = 0
-  if (player.x + player.width > canvasWidth) {
-    player.x = canvasWidth - player.width
+  // 更新 X
+  let nextX = player.x + player.vx
+  if (nextX < 0) nextX = 0
+  if (nextX + player.width > canvasWidth) {
+    nextX = canvasWidth - player.width
   }
+  player.x = nextX
 
-  // 重力作用
-  player.vy += gravity
-  player.y += player.vy
+  // 重力
+  player.vy += GRAVITY
+  const currentY = player.y
+  let nextY = player.y + player.vy
+  let grounded = false
 
-  // 平台碰撞
-  let standing = false
+  // 碰撞检测：从上往下踩平台
   for (const p of platforms) {
-    if (isPlayerOnPlatform(p)) {
-      standing = true
-      player.y = p.y - player.height
-      player.vy = scrollSpeedBase // 让玩家跟着“往下滚动”的速度
+    if (willLandOnPlatform(p, currentY, nextY)) {
+      grounded = true
+      nextY = p.y - player.height
+      player.vy = 0
+      break
     }
   }
 
-  // 如果没站在平台上，继续自由下落（vy 已经加重力）
+  player.y = nextY
 
-  // 模拟往下掉：让所有平台整体向上移动
-  const scrollSpeed = scrollSpeedBase + floor.value * 0.01 // 层数越高越快
-  for (const p of platforms) {
-    p.y -= scrollSpeed
+  // 镜头跟随：让玩家大致保持在屏幕 1/3 处
+  const targetCameraY = player.y - canvasHeight / 3
+  if (targetCameraY > cameraY) {
+    cameraY = targetCameraY
   }
 
-  // 当平台移出顶部，就在底部生成新平台，相当于“下一层”
-  const threshold = -20
-  for (let i = platforms.length - 1; i >= 0; i--) {
-    const p = platforms[i]
-    if (p.y < threshold) {
-      platforms.splice(i, 1)
-
-      const platformHeight = 12
-      const width = 80 + Math.random() * 80
-      const x = Math.random() * (canvasWidth - width)
-      const maxY =
-        platforms.reduce((max, pl) => (pl.y > max ? pl.y : max), 0) || canvasHeight
-      const newY = maxY + 60 // 间距为 60
-
-      platforms.push({
-        x,
-        y: newY,
-        width,
-        height: platformHeight,
-      })
-
-      // 这一层通过，层数 +1
-      floor.value++
-      if (floor.value > bestFloor.value) {
-        bestFloor.value = floor.value
-      }
-
-      // 通关
-      if (floor.value >= 100) {
-        endGame(true)
-        return
-      }
+  // 根据镜头位置估算当前层数（每 60 像素算一层）
+  const newFloor = Math.max(0, Math.floor(cameraY / 60))
+  if (newFloor > floor.value) {
+    floor.value = newFloor
+    if (floor.value > bestFloor.value) {
+      bestFloor.value = floor.value
     }
   }
 
-  // 掉出屏幕 → 失败
-  if (player.y > canvasHeight) {
+  // 根据镜头位置往下生成更多平台
+  ensureMorePlatforms()
+
+  // 掉出屏幕底部 → 失败
+  const screenPlayerBottom = player.y + player.height - cameraY
+  if (screenPlayerBottom > canvasHeight && !isGameOver.value) {
     endGame(false)
+    return
   }
 
-  // 站在平台上时，微调整 vy，避免无限增大
-  if (standing && player.vy > scrollSpeed) {
-    player.vy = scrollSpeed
+  // 通关：下到 100 层
+  if (floor.value >= 100 && !isGameOver.value) {
+    endGame(true)
+    return
+  }
+
+  // 避免站在平台上还积累重力
+  if (grounded && player.vy > 0) {
+    player.vy = 0
   }
 }
 
-// 渲染
+// 渲染（把世界坐标转换成屏幕坐标）
 function render() {
   if (!ctx) return
+
   ctx.clearRect(0, 0, canvasWidth, canvasHeight)
 
   // 背景
-  ctx.fillStyle = '#111827' // Tailwind slate-900 差不多
+  ctx.fillStyle = '#020617'
   ctx.fillRect(0, 0, canvasWidth, canvasHeight)
 
   // 平台
   for (const p of platforms) {
-    ctx.fillStyle = '#22c55e' // 绿色平台
-    ctx.fillRect(p.x, p.y, p.width, p.height)
+    const screenY = p.y - cameraY
+    // 不在屏幕附近就不画
+    if (screenY > canvasHeight + 20 || screenY < -20) continue
+
+    ctx.fillStyle = '#22c55e'
+    ctx.fillRect(p.x, screenY, p.width, p.height)
   }
 
   // 玩家
-  ctx.fillStyle = '#3b82f6' // 蓝色玩家
-  ctx.fillRect(player.x, player.y, player.width, player.height)
+  const playerScreenY = player.y - cameraY
+  ctx.fillStyle = '#3b82f6'
+  ctx.fillRect(player.x, playerScreenY, player.width, player.height)
 
-  // 画一个简单的 HUD（当前层数）
+  // HUD
   ctx.fillStyle = '#ffffff'
   ctx.font = '14px Arial'
   ctx.fillText(`Floor: ${floor.value}`, 10, 20)
 }
 
-// 游戏结束
+// 游戏结束（只会处理一次）
 function endGame(win: boolean) {
+  if (isGameOver.value) return
+  isGameOver.value = true
+
   cancelAnimationFrame(animationId)
   isRunning.value = false
   isPaused.value = false
@@ -340,7 +369,6 @@ function handleKeyUp(e: KeyboardEvent) {
   }
 }
 
-// 生命周期
 onMounted(() => {
   if (canvasRef.value) {
     ctx = canvasRef.value.getContext('2d')
